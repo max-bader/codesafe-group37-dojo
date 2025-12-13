@@ -14,7 +14,9 @@ modules:
         name: Format of Challenges
       - id: saving-files
         name: Saving Files in the Environment
-  
+      - id: my-challenge
+        name: My Challenge
+
   - id: hello
   - id: world
   - id: demo

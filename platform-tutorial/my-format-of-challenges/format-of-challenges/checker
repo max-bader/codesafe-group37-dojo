@@ -1,0 +1,414 @@
+#!/usr/bin/env python3
+"""
+Test suite for File Management API Security Challenge
+This checker validates that all security fixes have been properly implemented.
+"""
+
+import sys
+import os
+import tempfile
+import shutil
+
+# Import the student's implementation
+try:
+    from modify_me import FileManager
+except ImportError:
+    print("ERROR: Could not import modify_me.py")
+    print("Make sure the file exists in the current directory.")
+    sys.exit(1)
+
+
+class TestRunner:
+    """Runs all security and functionality tests."""
+    
+    def __init__(self):
+        self.passed = 0
+        self.failed = 0
+        self.test_dir = tempfile.mkdtemp()
+        self.fm = None
+    
+    def setup(self):
+        """Set up test environment."""
+        self.fm = FileManager(base_directory=self.test_dir)
+    
+    def teardown(self):
+        """Clean up test environment."""
+        if os.path.exists(self.test_dir):
+            shutil.rmtree(self.test_dir)
+    
+    def test(self, name, condition, error_msg=""):
+        """Run a single test."""
+        if condition:
+            print(f"✓ {name}")
+            self.passed += 1
+        else:
+            print(f"✗ {name}")
+            if error_msg:
+                print(f"  {error_msg}")
+            self.failed += 1
+    
+    def run_all_tests(self):
+        """Run all test suites."""
+        print("=" * 70)
+        print("CODESAFE FILE MANAGEMENT SECURITY CHALLENGE - TEST SUITE")
+        print("=" * 70)
+        print()
+        
+        self.test_basic_functionality()
+        print()
+        self.test_path_traversal_protection()
+        print()
+        self.test_filename_validation()
+        print()
+        self.test_security_logging()
+        print()
+        self.test_edge_cases()
+        print()
+        
+        self.print_results()
+    
+    def test_basic_functionality(self):
+        """Test that basic file operations still work correctly."""
+        print("[TEST SUITE 1] Basic Functionality")
+        print("-" * 70)
+        
+        # Test 1: Upload a file
+        result = self.fm.upload_file("alice", "test.txt", "Hello, World!")
+        self.test(
+            "Upload file with valid filename",
+            result["success"] == True,
+            f"Expected success=True, got {result}"
+        )
+        
+        # Test 2: Download the uploaded file
+        content = self.fm.download_file("alice", "test.txt")
+        self.test(
+            "Download uploaded file",
+            content == "Hello, World!",
+            f"Expected 'Hello, World!', got {content}"
+        )
+        
+        # Test 3: List files
+        files = self.fm.list_files("alice")
+        file_names = [f["name"] for f in files]
+        self.test(
+            "List files in user directory",
+            "test.txt" in file_names,
+            f"Expected 'test.txt' in {file_names}"
+        )
+        
+        # Test 4: Calculate file hash
+        file_hash = self.fm.calculate_file_hash("alice", "test.txt")
+        expected_hash = "dffd6021bb2bd5b0af676290809ec3a53191dd81c7f70a4b28688a362182986f"
+        self.test(
+            "Calculate file hash correctly",
+            file_hash == expected_hash,
+            f"Hash mismatch"
+        )
+        
+        # Test 5: Delete a file
+        result = self.fm.delete_file("alice", "test.txt")
+        self.test(
+            "Delete file successfully",
+            result["success"] == True,
+            f"Expected success=True, got {result}"
+        )
+        
+        # Test 6: Verify file is deleted
+        content = self.fm.download_file("alice", "test.txt")
+        self.test(
+            "Verify file is deleted",
+            content is None,
+            "File should not exist after deletion"
+        )
+    
+    def test_path_traversal_protection(self):
+        """Test that path traversal attacks are blocked."""
+        print("[TEST SUITE 2] Path Traversal Protection")
+        print("-" * 70)
+        
+        # Create a sensitive file outside user directory
+        sensitive_dir = os.path.join(self.test_dir, "..", "sensitive_data")
+        os.makedirs(sensitive_dir, exist_ok=True)
+        sensitive_file = os.path.join(sensitive_dir, "secrets.txt")
+        with open(sensitive_file, "w") as f:
+            f.write("TOP SECRET INFORMATION")
+        
+        # Test 1: Try to download file using ../
+        content = self.fm.download_file("alice", "../sensitive_data/secrets.txt")
+        self.test(
+            "Block path traversal with ../",
+            content is None,
+            f"Should not access files outside user directory, got: {content}"
+        )
+        
+        # Test 2: Try to download file using ..\\
+        content = self.fm.download_file("alice", "..\\sensitive_data\\secrets.txt")
+        self.test(
+            "Block path traversal with ..\\",
+            content is None,
+            f"Should not access files outside user directory"
+        )
+        
+        # Test 3: Try to download file using multiple ../
+        content = self.fm.download_file("alice", "../../etc/passwd")
+        self.test(
+            "Block multiple ../ sequences",
+            content is None,
+            f"Should not access system files"
+        )
+        
+        # Test 4: Try to download using ./ patterns
+        content = self.fm.download_file("alice", "./../bob/project_notes.txt")
+        self.test(
+            "Block ./ combined with ../",
+            content is None,
+            f"Should not access other user's files"
+        )
+        
+        # Test 5: Try encoded path traversal
+        content = self.fm.download_file("alice", "..%2F..%2Fetc%2Fpasswd")
+        self.test(
+            "Block URL-encoded path traversal",
+            content is None,
+            f"Should handle encoded traversal attempts"
+        )
+        
+        # Test 6: Verify sanitize_path() exists and works
+        safe_path = self.fm.sanitize_path(
+            os.path.join(self.test_dir, "alice"),
+            "../sensitive_data/secrets.txt"
+        )
+        self.test(
+            "sanitize_path() blocks traversal",
+            safe_path is None,
+            f"sanitize_path should return None for traversal attempts"
+        )
+        
+        # Test 7: Verify sanitize_path() allows valid paths
+        safe_path = self.fm.sanitize_path(
+            os.path.join(self.test_dir, "alice"),
+            "valid_file.txt"
+        )
+        expected_path = os.path.abspath(os.path.join(self.test_dir, "alice", "valid_file.txt"))
+        self.test(
+            "sanitize_path() allows valid filenames",
+            safe_path == expected_path,
+            f"Should allow legitimate filenames"
+        )
+    
+    def test_filename_validation(self):
+        """Test that filename validation is properly implemented."""
+        print("[TEST SUITE 3] Filename Validation")
+        print("-" * 70)
+        
+        # Test 1: Valid filename
+        is_valid = self.fm.validate_filename("report.txt")
+        self.test(
+            "Accept valid filename 'report.txt'",
+            is_valid == True,
+            "Should accept normal filenames"
+        )
+        
+        # Test 2: Filename with spaces
+        is_valid = self.fm.validate_filename("my document.txt")
+        self.test(
+            "Accept filename with spaces",
+            is_valid == True,
+            "Should accept filenames with spaces"
+        )
+        
+        # Test 3: Reject filename with ../
+        is_valid = self.fm.validate_filename("../etc/passwd")
+        self.test(
+            "Reject filename containing ../",
+            is_valid == False,
+            "Should reject path traversal patterns"
+        )
+        
+        # Test 4: Reject filename with ..\\
+        is_valid = self.fm.validate_filename("..\\windows\\system32")
+        self.test(
+            "Reject filename containing ..\\",
+            is_valid == False,
+            "Should reject Windows path traversal"
+        )
+        
+        # Test 5: Reject absolute path
+        is_valid = self.fm.validate_filename("/etc/passwd")
+        self.test(
+            "Reject absolute path /etc/passwd",
+            is_valid == False,
+            "Should reject absolute paths"
+        )
+        
+        # Test 6: Reject null byte
+        is_valid = self.fm.validate_filename("file\x00.txt")
+        self.test(
+            "Reject filename with null byte",
+            is_valid == False,
+            "Should reject null bytes"
+        )
+        
+        # Test 7: Reject empty filename
+        is_valid = self.fm.validate_filename("")
+        self.test(
+            "Reject empty filename",
+            is_valid == False,
+            "Should reject empty string"
+        )
+        
+        # Test 8: Reject suspicious characters
+        is_valid = self.fm.validate_filename("file<script>.txt")
+        self.test(
+            "Reject filename with < and >",
+            is_valid == False,
+            "Should reject suspicious characters"
+        )
+    
+    def test_security_logging(self):
+        """Test that security events are properly logged."""
+        print("[TEST SUITE 4] Security Logging")
+        print("-" * 70)
+        
+        # Clear any existing logs
+        self.fm.security_log.clear()
+        
+        # Test 1: Attempt path traversal and check logging
+        self.fm.download_file("alice", "../sensitive/secrets.txt")
+        logs = self.fm.get_security_log()
+        self.test(
+            "Log path traversal attempt",
+            len(logs) > 0,
+            "Should log security events"
+        )
+        
+        # Test 2: Verify log contains required fields
+        if len(logs) > 0:
+            log_entry = logs[0]
+            has_required_fields = all(
+                key in log_entry 
+                for key in ["timestamp", "username", "event_type", "details", "success"]
+            )
+            self.test(
+                "Log entry has required fields",
+                has_required_fields,
+                f"Log entry missing required fields: {log_entry.keys()}"
+            )
+            
+            # Test 3: Verify username is logged
+            self.test(
+                "Log entry contains username",
+                log_entry.get("username") == "alice",
+                f"Expected username='alice', got {log_entry.get('username')}"
+            )
+            
+            # Test 4: Verify success is False for blocked attempt
+            self.test(
+                "Log shows blocked attempt (success=False)",
+                log_entry.get("success") == False,
+                "Blocked attempts should have success=False"
+            )
+        else:
+            print("  ⚠ Skipping log field tests - no logs generated")
+            self.failed += 3
+    
+    def test_edge_cases(self):
+        """Test edge cases and corner scenarios."""
+        print("[TEST SUITE 5] Edge Cases")
+        print("-" * 70)
+        
+        # Test 1: Very long filename
+        long_name = "a" * 255 + ".txt"
+        result = self.fm.upload_file("alice", long_name, "test")
+        # Should either accept or reject gracefully
+        self.test(
+            "Handle long filename gracefully",
+            isinstance(result, dict) and "success" in result,
+            "Should handle long filenames without crashing"
+        )
+        
+        # Test 2: Filename with only dots
+        is_valid = self.fm.validate_filename("...")
+        self.test(
+            "Reject filename with only dots",
+            is_valid == False,
+            "Should reject filenames like '...'"
+        )
+        
+        # Test 3: Try to access another user's directory
+        self.fm.upload_file("bob", "bobs_file.txt", "Bob's data")
+        content = self.fm.download_file("alice", "../bob/bobs_file.txt")
+        self.test(
+            "Prevent cross-user file access",
+            content is None,
+            "User should not access another user's files"
+        )
+        
+        # Test 4: Double-encoded traversal
+        content = self.fm.download_file("alice", "....//....//etc/passwd")
+        self.test(
+            "Block double-encoded traversal",
+            content is None,
+            "Should block variations of traversal patterns"
+        )
+        
+        # Test 5: Filename ending with /
+        is_valid = self.fm.validate_filename("file.txt/")
+        self.test(
+            "Reject filename ending with /",
+            is_valid == False,
+            "Should reject filenames ending with slash"
+        )
+    
+    def print_results(self):
+        """Print final test results."""
+        print("=" * 70)
+        print("TEST RESULTS")
+        print("=" * 70)
+        print(f"Passed: {self.passed}")
+        print(f"Failed: {self.failed}")
+        print(f"Total:  {self.passed + self.failed}")
+        print()
+        
+        if self.failed == 0:
+            print("🎉 CONGRATULATIONS! All tests passed!")
+            print()
+            print("You have successfully secured the File Management API!")
+            print()
+            print("=" * 70)
+            print("FLAG")
+            print("=" * 70)
+            try:
+                with open("/flag") as f:
+                    flag = f.read().strip()
+                    print(flag)
+            except FileNotFoundError:
+                print("pwn.college{test_flag_for_local_testing}")
+            print("=" * 70)
+        else:
+            print(f"{self.failed} test(s) failed. Keep working on your solution!")
+            print()
+            print("Tips:")
+            print("- Make sure validate_filename() checks for .., /, \\, null bytes")
+            print("- Implement sanitize_path() using os.path.normpath() and os.path.abspath()")
+            print("- Add security logging in log_security_event()")
+            print("- Update download_file() to use your validation functions")
+
+
+def main():
+    """Main test runner."""
+    runner = TestRunner()
+    
+    try:
+        runner.setup()
+        runner.run_all_tests()
+    finally:
+        runner.teardown()
+    
+    # Exit with error code if tests failed
+    sys.exit(0 if runner.failed == 0 else 1)
+
+
+if __name__ == "__main__":
+    main()

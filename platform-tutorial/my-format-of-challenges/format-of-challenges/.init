@@ -1,0 +1,8 @@
+#!/bin/bash
+# Checker script is READABLE to the users.
+
+chmod 777 /challenge/modify_me.py
+chmod 4755 /challenge/checker
+chmod 444 /challenge/backup/modify_me.py
+
+rm /challenge/.init
